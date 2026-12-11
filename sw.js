@@ -1,7 +1,7 @@
 /* KM Studio - service worker
    Cache della shell: sito e app si aprono anche senza rete.
    Cambia CACHE a ogni pubblicazione per forzare l'aggiornamento. */
-const CACHE = "km-studio-v39";
+const CACHE = "km-studio-v40";
 const SHELL = ["/", "/index.html", "/app.html", "/manifest.webmanifest", "/favicon.svg",
   "/favicon-32.png", "/assets/icon-192.png", "/assets/icon-512.png", "/assets/apple-touch-icon.png",
   "/assets/js/gsap.min.js", "/assets/js/ScrollTrigger.min.js", "/assets/js/lenis.min.js", "/assets/img/kone.webp",
@@ -30,7 +30,7 @@ self.addEventListener("fetch", e => {
   if (new URL(r.url).pathname.indexOf("/assets/data/") === 0) return;
   if (r.mode === "navigate") {
     const key = pageFor(r.url);
-    e.respondWith(fetch(r).then(res => {
+    e.respondWith(fetch(r.url, { cache: "no-cache", credentials: "same-origin" }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(key, copy)); }
       return res;
     }).catch(() => caches.match(key).then(hit => hit || caches.match("/index.html"))));

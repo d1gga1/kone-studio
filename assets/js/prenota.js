@@ -225,7 +225,7 @@ function apriCorso(sl){
 }
 function apriPack(id){
   var s=null;Object.keys(PACK).forEach(function(k){PACK[k].forEach(function(x){if(x.id===id)s=x})});
-  ctx={tipo:"pacchetto"}; apri("Pacchetto · prima seduta",s.nome); vai(s);
+  if(!s)return; ctx={tipo:"pacchetto"}; apri("Pacchetto · prima seduta",s.nome); vai(s);
 }
 body.addEventListener("click",function(e){
   var b=e.target.closest(".opt"); if(b){var s=ctx.lista.filter(function(x){return x.id===b.dataset.s})[0]; if(s) vai(s); return;}
@@ -339,13 +339,13 @@ var SEED_NOMI={pt:["Seduta singola one to one","Pacchetto 4 sedute","Pacchetto 8
 function slugNome(t){return String(t).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")}
 function idVoce(sez,r,i){var n=SEED_NOMI[sez]||[],k=n.indexOf(r.n);if(k>=0)return SEED_ID[sez][k];
   return (SEED_ID[sez]&&SEED_ID[sez][i]&&!(L_USATI[SEED_ID[sez][i]]))?SEED_ID[sez][i]:"x-"+slugNome(r.n)}
-var L_USATI={};
+var L_USATI={},VMAP={};
 function daListino(L){
   var U=window.KM_PREZZI_UTIL;if(!U||!L||!L.listino)return;
   var li=L.listino,e=U.eff,e2=U.eur;
   var sc=function(r){return r.sc>0&&(!r.scFino||r.scFino>=iso(new Date()))?" · sconto "+r.sc+"%":""};
   var MESE={abbPt:1,abbMass:1,percorsi:1};
-  var voce=function(sez,r,i,nome,det){var id=idVoce(sez,r,i);L_USATI[id]=1;var m=!!(MESE[sez]||/mensil/i.test(r.n));return {id:id,nome:nome,det:(m?"Rinnovo automatico · ":"")+det+sc(r),prezzo:e(r),mese:m?1:0,link:r.link||""}};
+  var voce=function(sez,r,i,nome,det){var id=idVoce(sez,r,i);L_USATI[id]=1;VMAP[sez+"."+i]=id;var m=!!(MESE[sez]||/mensil/i.test(r.n));return {id:id,nome:nome,det:(m?"Rinnovo automatico · ":"")+det+sc(r),prezzo:e(r),mese:m?1:0,link:r.link||""}};
   if(L.stripe==="off")STRIPE="";
   else if(typeof L.stripe==="string"&&(!L.stripe||/^https:\/\//.test(L.stripe)))STRIPE=L.stripe||(/^https:\/\//.test(C.stripe||"")?C.stripe:"");
   BON=L.bonifico&&L.bonifico.iban?L.bonifico:(L.bonifico&&L.bonifico.mod?null:{iban:"IT70R0306920310100000062819",intest:"Kone Moctar",banca:"Intesa Sanpaolo"});
@@ -380,5 +380,8 @@ rPack();
 Promise.all([caricaCorsi(),caricaFine()]).then(function(){aggiorna()});
 tempoReale();
 var qs=q.get("s"); if(qs){Object.keys(PACK).forEach(function(k){PACK[k].forEach(function(x){if(x.id===qs){cat=k;rPack();apriPack(qs)}})});}
-if(window.KM_LISTINO)window.KM_LISTINO.then(function(L){if(L)daListino(L)});
+function apriDaLink(){var v=q.get("v"),id=v&&VMAP[v]||q.get("s");if(!id)return;
+  Object.keys(PACK).forEach(function(k){PACK[k].forEach(function(x){if(x.id===id){cat=k;rPack();apriPack(id)}})});}
+var linkFatto=false;
+if(window.KM_LISTINO)window.KM_LISTINO.then(function(L){if(L)daListino(L);if(!linkFatto&&q.get("v")){linkFatto=true;apriDaLink()}});
 })();

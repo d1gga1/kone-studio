@@ -31,7 +31,7 @@
   }
   /* prezzo di una voce: con sconto attivo mostra anche il prezzo pieno barrato */
   function prezzoHTML(r){var v=eff(r);if(v==null)return "";
-    return scAttivo(r)?'<s>'+eur(r.p)+'</s> '+eur(v)+' <small>−'+num(r.sc)+'%</small>':eur(v)}
+    return scAttivo(r)?'<s>'+eur(r.p)+'</s> <b>'+eur(v)+'</b> <small style="color:#5BC08A;font-weight:700">−'+num(r.sc)+'%</small>':eur(v)}
   /* righe di una tabella del listino. cols: voce | abb | combo */
   function righe(L,sez,cols){
     return ((L.listino||{})[sez]||[]).filter(function(r){return r&&typeof r.p==="number"&&r.p>0}).map(function(r){
@@ -44,7 +44,45 @@
       return '<tr><td>'+n+(extra.length?' <small>'+extra.join(" · ")+'</small>':'')+'</td><td>'+prezzoHTML(r)+'</td></tr>';
     }).join("\n");
   }
-  window.KM_PREZZI_UTIL={eff:eff,eur:eur,valore:valore,righe:righe,pulito:pulito};
+  /* LISTINO COMPLETO: stesse sezioni, stesso ordine e stesse colonne del listino nell'area titolare.
+     [chiave, titolo, colonna nome, colonna sedute (null = nessuna), mostra "a seduta", mostra "risparmio"] */
+  var SEZ=[["pt","Allenamento one to one","Servizio","Sedute",1,0],["corsi","Corsi di gruppo","Servizio","Ingressi",1,0],
+    ["abbPt","Abbonamenti mensili one to one","Piano","Sedute al mese",1,0],["combo","Pacchetti misti · allenamento + massaggi","Pacchetto",null,0,1],
+    ["percorsi","Percorsi mensili · allenamento + massaggi","Percorso",null,0,0],["TR"],
+    ["massPack","Pacchetti trattamenti 50′","Pacchetto","Trattamenti",1,0],["abbMass","Abbonamenti mensili massaggio","Piano","Massaggi al mese",1,0]];
+  var STILE='<style>.lc .m-x{display:none}.lc td small{display:block;opacity:.7;font-size:.86em;margin-top:2px}.lc td s{opacity:.55}'+
+    '.km-buy{display:inline-block;white-space:nowrap;background:var(--grad,linear-gradient(135deg,#f3d27a,#c9962e));color:#0a0906;font-family:var(--disp,inherit);font-weight:700;font-size:12px;letter-spacing:.1em;text-transform:uppercase;text-decoration:none;padding:9px 16px;border-radius:99px;transition:transform .2s}'+
+    '.km-buy:hover{transform:translateY(-2px)}.lc span.m-x .km-buy{margin-top:8px}'+
+    '@media(max-width:700px){.lc .c-x{display:none}.lc .m-x{display:block}.lc td,.lc th{padding-left:8px;padding-right:8px}}</style>';
+  function tab(t,head,rows){return '<section class="blk lc"><h2>'+t+'</h2><div class="ptab" tabindex="0" role="region" aria-label="'+t+', scorri per vedere tutto"><table><thead><tr>'+
+    head.map(function(h,i){var cx=i&&!/Prezzo|seduta|Risparmio|30′|50′/.test(h)&&h!=="Indicato per"||h==="Indicato per"?' class="c-x"':'';
+      return '<th'+cx+(i&&/Prezzo|seduta|30′|50′/.test(h)?' style="text-align:right"':'')+'>'+h+'</th>'}).join("")+'</tr></thead><tbody>\n'+rows.join("\n")+'\n</tbody></table></div></section>'}
+  /* pulsante d'acquisto: pacchetti e abbonamenti aprono "Conferma e paga" su /prenota/ (?v=sezione.indice);
+     sedute singole e trattamenti portano al planning per scegliere l'orario */
+  function singola(key,r){return (key==="pt"||key==="corsi")&&r.sed===1&&!/mensil/i.test(r.n)}
+  function bottone(href,lab){return '<a class="km-buy" href="'+href+'">'+lab+'</a>'}
+  function btnVoce(key,r){return singola(key,r)?bottone("/prenota/#pl-h","Prenota"):bottone("/prenota/?v="+key+"."+r._i,"Acquista")}
+  function sezHTML(L,s){var key=s[0],rows=((L.listino||{})[key]||[]).map(function(r,i){if(r&&typeof r==="object"){r=Object.assign({},r);r._i=i}return r})
+      .filter(function(r){return r&&typeof r.p==="number"&&r.p>0});if(!rows.length)return "";
+    var det=rows.some(function(r){return r.d&&String(r.d).trim()}); /* colonna dettaglio solo se almeno una voce ce l'ha */
+    var head=[s[2]];if(det)head.push(s[3]?"Dettaglio":"Contenuto");if(s[3])head.push(s[3]);head.push("Prezzo");if(s[4])head.push("A seduta");if(s[5])head.push("Risparmio");head.push("");
+    return tab(s[1],head,rows.map(function(r){var v=eff(r),dd=r.d?esc(pulito(r.d)):"",sd=r.sed>0?r.sed:"illimitati";
+      /* su telefono dettaglio e sedute vanno sotto il nome (classi m-*), le colonne c-* si nascondono */
+      var sotto=[];if(dd)sotto.push(dd);if(s[3])sotto.push(s[3]+": "+sd);
+      var c=['<td><b>'+esc(pulito(r.n))+'</b>'+(sotto.length?'<small class="m-x">'+sotto.join(" · ")+'</small>':'')+'</td>'];if(det)c.push('<td class="c-x">'+dd+'</td>');
+      if(s[3])c.push('<td class="c-x">'+sd+'</td>');
+      c.push('<td style="text-align:right;white-space:nowrap">'+prezzoHTML(r)+'</td>');
+      if(s[4])c.push('<td style="text-align:right;white-space:nowrap">'+(r.sed>0?eur(Math.round(v/r.sed*100)/100):"—")+'</td>');
+      if(s[5])c.push('<td style="white-space:nowrap">'+(r.r>0?"risparmi "+eur(r.r):"")+'</td>');
+      c[0]=c[0].replace(/<\/td>$/,'<span class="m-x">'+btnVoce(key,r)+'</span></td>');   /* su telefono il pulsante sta sotto il nome */
+      c.push('<td class="c-x" style="text-align:right">'+btnVoce(key,r)+'</td>');
+      return '<tr>'+c.join("")+'</tr>'}))}
+  function prezzoK(t,k){var v=eff(t,k);if(v==null)return "—";return scAttivo(t)?'<s>'+eur(t[k])+'</s> '+eur(v):eur(v)}
+  function trattHTML(L){var T=(L.trattamenti||[]).filter(function(t){return t&&t.n});if(!T.length)return "";
+    return tab("Trattamenti",["Trattamento","Indicato per","30′","50′",""],T.map(function(t){var b=bottone("/prenota/#pl-h","Prenota");
+      return '<tr><td><b>'+esc(t.n)+'</b>'+(t.desc?' <small>'+esc(t.desc)+'</small>':'')+'<span class="m-x">'+b+'</span></td><td class="c-x">'+esc(t.per||"")+'</td><td style="text-align:right;white-space:nowrap">'+prezzoK(t,"p30")+'</td><td style="text-align:right;white-space:nowrap">'+prezzoK(t,"p60")+'</td><td class="c-x" style="text-align:right">'+b+'</td></tr>'}))}
+  function listinoHTML(L){return STILE+SEZ.map(function(s){return s[0]==="TR"?trattHTML(L):sezHTML(L,s)}).join("\n")}
+  window.KM_PREZZI_UTIL={eff:eff,eur:eur,valore:valore,righe:righe,pulito:pulito,listinoHTML:listinoHTML};
   function dalDatabase(){
     if(!CLOUD||!CLOUD.url||!window.fetch)return Promise.resolve(null);
     var ctl=window.AbortController?new AbortController():null;var t=setTimeout(function(){if(ctl)ctl.abort()},6000);
@@ -62,6 +100,7 @@
     .then(function(L){
       if(!L||!L.listino)return null;
       function applica(){
+        document.querySelectorAll("[data-listino-completo]").forEach(function(e){var h=listinoHTML(L);if(h)e.innerHTML=h});
         document.querySelectorAll("[data-listino]").forEach(function(e){
           var h=righe(L,e.getAttribute("data-listino"),e.getAttribute("data-cols")||"voce");if(h)e.innerHTML=h});
         document.querySelectorAll("[data-prezzo]").forEach(function(e){

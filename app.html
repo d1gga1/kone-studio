@@ -4086,4 +4086,18 @@ if("serviceWorker" in navigator){window.addEventListener("load",function(){navig
   if(document.readyState!=="loading")addBtn();else document.addEventListener("DOMContentLoaded",addBtn);
 })();
 </script>
+<script>/* KM Studio · aggiornamento automatico dell'app (anche quella dell'App Store, che apre questa pagina):
+   quando l'app torna in primo piano, e ogni 5 minuti, controlla /assets/data/versione.json;
+   se il sito è stato ripubblicato si ricarica da sola (mai mentre si sta scrivendo o con una finestra aperta). */
+window.KM_VER="20261211180536";
+(function(){var att=false;
+function libero(){var m=document.getElementById("modal"),a=document.activeElement;
+  return !(m&&m.classList.contains("on"))&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))}
+function controlla(){if(document.hidden||!window.fetch)return;
+  fetch("/assets/data/versione.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(j){
+    if(!j||!j.v||j.v===window.KM_VER)return;att=true;if(libero())location.reload()}).catch(function(){})}
+document.addEventListener("visibilitychange",function(){if(!document.hidden)controlla()});
+setInterval(function(){if(att&&libero())location.reload();else controlla()},300000);
+setTimeout(controlla,4000);})();
+</script>
 </body></html>
