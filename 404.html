@@ -1595,7 +1595,8 @@ function ensureAgenda(seedBookings){
       DB.agenda[id]=s;added++;
     });
   }
-  if((added||migrata)&&!seedBookings)save();
+  const isc=(!seedBookings&&DB.clienti.some(c=>c.iscr&&c.iscr.length))?applicaIscrizioni().messi:0;
+  if((added||migrata||isc)&&!seedBookings)save();
 }
 function seedMarco(){
   const all=Object.values(DB.agenda).sort((a,b)=>(a.d+a.h)<(b.d+b.h)?-1:1);
@@ -2260,7 +2261,7 @@ function vCliente(){
      '<button class="btn primary sm" style="align-self:flex-start" onclick="pianoModal('+c.id+')">'+ic("edit",13)+' Modifica abbonamento e sedute</button></div></div>'+
      '<div class="card">'+cardH("chart","Peso corporeo",pp.length?'<span class="chip num">'+fmtN(pp[pp.length-1].kg)+' kg</span>':"")+chartLine(pp.slice(-14).map(p=>[fmtD(p.d,{day:"numeric",month:"short"}),p.kg]),{unit:" kg"})+
      '<p class="hint">Registrato dal cliente nella sua app.</p></div></div>'+
-     '<div class="card" style="margin-top:14px">'+cardH("bell","Note private")+'<p class="muted">'+esc(c.note)+'</p></div>'+
+     corsiFissiCard(c)+'<div class="card" style="margin-top:14px">'+cardH("bell","Note private")+'<p class="muted">'+esc(c.note)+'</p></div>'+
      '<div class="card danger-zone"><div class="inline" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><span><b>Elimina cliente</b><br><span class="dim" style="font-size:13px">Cancella il cliente e tutti i suoi dati. Non si può annullare.</span></span><button class="btn sm danger" onclick="eliminaClienteModal('+c.id+')">'+ic("trash",13)+' Elimina cliente</button></div></div>';
   } else if(S.tab===1)body=schedaPanel(c.id);
   else if(S.tab===2)body=pesoBlock(c.id,true);
@@ -2397,7 +2398,45 @@ function capDelta(id,d){const s=DB.agenda[id],n=s.cap+d,mx=capMax(s.tipo);
   if(n<Math.max(1,s.pren.length))return toast(s.pren.length>=1&&n<s.pren.length?"Ci sono già "+s.pren.length+" prenotati":"Almeno 1 posto");
   if(n>mx)return toast("Massimo "+mx+" posti per "+tipoLabel(s.tipo)+" · si cambia in “Capienza massima”");
   s.cap=n;save();render()}
-function togliPren(id,i){const s=DB.agenda[id];const b=s.pren.splice(i,1)[0];save();toast(b.nome+" tolto da "+s.h);render()}
+function togliPren(id,i){const s=DB.agenda[id];const b=s.pren.splice(i,1)[0];if(b&&b.isc){const cc=cli(b.cid);if(cc){cc.iscrNo=cc.iscrNo||{};cc.iscrNo[id]=1}}save();toast(b.nome+" tolto da "+s.h);render()}
+/* ---------- ISCRIZIONE FISSA A UN CORSO (titolare) ----------
+   Kone iscrive un cliente a un corso in giorni/orari fissi della settimana (es. Functional · martedì 19:00):
+   il cliente viene messo in tutte le lezioni future di quel corso a quell'ora, anche nelle settimane nuove,
+   senza doversi prenotare. Le iscrizioni stanno nella scheda cliente (c.iscr = [{corso,g,h}]). */
+const GG=["Domenica","Lunedì","Martedì","Mercoledì","Giovedì","Venerdì","Sabato"];
+function iscrMatch(x,s){return s.tipo==="corso"&&s.corso===x.corso&&fromIso(s.d).getDay()===x.g&&s.h===x.h}
+function applicaIscrizioni(soloCid){const pieni=[];let messi=0;
+  DB.clienti.forEach(c=>{if(soloCid!=null&&c.id!==soloCid)return;(c.iscr||[]).forEach(x=>{
+    Object.values(DB.agenda).forEach(s=>{if(isPast(s)||s.chiuso||!iscrMatch(x,s)||s.pren.some(b=>b.cid===c.id))return;
+      if((c.iscrNo||{})[s.id])return; /* tolto a mano da quella lezione: non rimetterlo */
+      if(s.pren.filter(b=>!b._ph).length>=s.cap){pieni.push(fmtD(s.d,{day:"numeric",month:"short"})+" "+s.h);return}
+      s.pren.push({cid:c.id,nome:c.n,isc:1});messi++})})});
+  return {messi,pieni}}
+function orariCorsoSett(cid){const m={};Object.values(DB.agenda).forEach(s=>{if(s.tipo!=="corso"||s.corso!==cid||isPast(s))return;
+  const g=fromIso(s.d).getDay();m[g+"_"+s.h]={g,h:s.h}});return Object.values(m).sort((a,b)=>((a.g||7)-(b.g||7))||(a.h<b.h?-1:1))}
+function corsiFissiCard(c){const L=c.iscr||[];
+  return '<div class="card" style="margin-top:14px">'+cardH("users","Corsi fissi",'<button class="btn sm primary" onclick="iscriviModal('+c.id+')">'+ic("plus",13)+' Iscrivi a un corso</button>')+
+   (L.length?'<div class="stack">'+L.map((x,i)=>{const co=corso(x.corso);return '<div class="kv"><span><b>'+esc(co?co.n:x.corso)+'</b> · '+GG[x.g]+' '+x.h+'</span><button class="btn sm ghost" onclick="togliIscrizione('+c.id+','+i+')">'+ic("trash",13)+' Togli</button></div>'}).join("")+'</div>'+
+    '<p class="hint">'+esc(c.n)+' è già dentro tutte le prossime lezioni di questi corsi, senza prenotarsi. Le nuove settimane si riempiono da sole.</p>'
+   :'<p class="muted">Nessun corso fisso. Con “Iscrivi a un corso” lo metti tu nelle lezioni di un corso, ogni settimana, senza che debba prenotarsi.</p>')+'</div>'}
+function iscriviModal(cid){const c=cli(cid);if(!c)return;S.iscC=cid;
+  const cs=DB.corsi.filter(x=>orariCorsoSett(x.id).length);
+  if(!cs.length)return toast("Non ci sono corsi in calendario nelle prossime settimane");
+  openModal('<h3>Iscrivi '+esc(c.n)+' a un corso</h3><p class="muted" style="margin-bottom:14px">Scegli il corso e i giorni: lo metto in tutte le prossime lezioni, anche nelle settimane che verranno. Riceve la prenotazione nella sua app senza fare niente.</p>'+
+   '<div class="field"><label>Corso</label><select class="fi" id="isCo" onchange="iscriviOrari()">'+cs.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.n)+'</option>').join("")+'</select></div>'+
+   '<div class="field"><label>Giorni e orari</label><div id="isOr" class="stack" style="gap:6px"></div></div>'+
+   '<div class="inline" style="justify-content:flex-end"><button class="btn primary" onclick="salvaIscrizione()">Iscrivi</button></div>');iscriviOrari()}
+function iscriviOrari(){const id=el("isCo").value,c=cli(S.iscC),gia=(c.iscr||[]);
+  el("isOr").innerHTML=orariCorsoSett(id).map(o=>{const on=gia.some(x=>x.corso===id&&x.g===o.g&&x.h===o.h);
+    return '<label class="chk" style="display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" class="isOpt" data-g="'+o.g+'" data-h="'+o.h+'"'+(on?' checked disabled':'')+'> '+GG[o.g]+' '+o.h+(on?' <span class="pill ok">già iscritto</span>':'')+'</label>'}).join("")}
+function salvaIscrizione(){const c=cli(S.iscC),id=el("isCo").value;
+  const sel=[...document.querySelectorAll(".isOpt")].filter(x=>x.checked&&!x.disabled).map(x=>({corso:id,g:+x.dataset.g,h:x.dataset.h}));
+  if(!sel.length)return toast("Scegli almeno un giorno");
+  c.iscr=(c.iscr||[]).concat(sel);const r=applicaIscrizioni(c.id);save();closeModal();render();
+  toast(c.n+" iscritto · messo in "+r.messi+" lezioni"+(r.pieni.length?" · al completo: "+r.pieni.slice(0,3).join(", ")+(r.pieni.length>3?"…":""):""));}
+function togliIscrizione(cid,i){const c=cli(cid),x=(c.iscr||[])[i];if(!x)return;let tolti=0;
+  Object.values(DB.agenda).forEach(s=>{if(isPast(s)||!iscrMatch(x,s))return;const k=s.pren.findIndex(b=>b.cid===cid&&b.isc);if(k>=0){s.pren.splice(k,1);tolti++}});
+  c.iscr.splice(i,1);save();render();toast("Iscrizione tolta · "+tolti+" lezioni future liberate")}
 function aggiungiPren(id){const s=DB.agenda[id],v=el("add_"+id.replace(/[^\w]/g,"")).value;if(!v)return;
   if(s.pren.length>=s.cap)return toast("Posti esauriti: aumenta la capienza con +");
   const c=cli(+v);const b={cid:c.id,nome:c.n};if(s.tipo==="tratt"){b.tratt="decon";b.dur=50}s.pren.push(b);save();render()}
@@ -4089,7 +4128,7 @@ if("serviceWorker" in navigator){window.addEventListener("load",function(){navig
 <script>/* KM Studio · aggiornamento automatico dell'app (anche quella dell'App Store, che apre questa pagina):
    quando l'app torna in primo piano, e ogni 5 minuti, controlla /assets/data/versione.json;
    se il sito è stato ripubblicato si ricarica da sola (mai mentre si sta scrivendo o con una finestra aperta). */
-window.KM_VER="20261211183914";
+window.KM_VER="20261211184216";
 (function(){var att=false;
 function libero(){var m=document.getElementById("modal"),a=document.activeElement;
   return !(m&&m.classList.contains("on"))&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))}
