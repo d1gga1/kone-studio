@@ -1363,6 +1363,20 @@ const ZONE=["ginocchia","schiena","spalle"];
 const VOLANTINO={1:{9:"senior",12:"circuit",19:"func"},2:{9:"mob",12:"func",19:"totalbody"},3:{9:"dolce",12:"tabata",19:"totalbody"},
   4:{9:"senior",12:"circuit",19:"func"},5:{9:"mob",12:"tabata",18:"func",20:"tabata"},6:{9:"dolce",13:"totalbody"}};
 const ORE_LIBERE_POSTI=2;
+/* ORARI DI APERTURA (modificabili da Kone: Calendario → Orari di apertura).
+   [prima ora, ultimo appuntamento] per giorno della settimana (0 = domenica); null = chiuso. */
+const ORARI_DEF={0:null,1:["08:00","20:00"],2:["08:00","20:00"],3:["08:00","20:00"],4:["08:00","20:00"],5:["08:00","20:00"],6:["08:00","15:00"]};
+const GIORNI_SETT=[[1,"Lunedì"],[2,"Martedì"],[3,"Mercoledì"],[4,"Giovedì"],[5,"Venerdì"],[6,"Sabato"],[0,"Domenica"]];
+function orariApertura(){const o=DB&&DB.settings&&DB.settings.orari;return o&&typeof o==="object"?o:ORARI_DEF}
+function tplGiorno(g){const o=orariApertura()[g];if(!o)return [];const a=parseInt(o[0]),b=parseInt(o[1]),out=[];
+  for(let h=a;h<=b;h++){const ora=pad(h)+":00",c=(VOLANTINO[g]||{})[h];out.push(c?[ora,"corso",c]:[ora,"pt"])}return out}
+function inOrario(s){const o=orariApertura()[fromIso(s.d).getDay()];return !!o&&s.h>=o[0]&&s.h<=o[1]}
+/* toglie dal calendario gli orari liberi futuri fuori dall'apertura (mai quelli con prenotazioni, mai i corsi) */
+function applicaOrari(){let tolti=0;
+  Object.values(DB.agenda).forEach(s=>{if(isPast(s)||s.tipo==="corso"||inOrario(s)||s.pren.some(b=>!b._ph))return;delete DB.agenda[s.id];tolti++});
+  return tolti}
+function migraOrari(){if(DB.settings.orariV===1)return false;
+  if(!DB.settings.orari)DB.settings.orari=clone(ORARI_DEF);DB.settings.orariV=1;applicaOrari();return true}
 const TPL=(()=>{const t={0:[]};for(let g=1;g<=6;g++){t[g]=[];for(let h=7;h<21;h++){const o=String(h).padStart(2,"0")+":00",c=VOLANTINO[g][h];t[g].push(c?[o,"corso",c]:[o,"pt"])}}return t})();
 
 
@@ -1560,13 +1574,13 @@ function migraVolantino(){
   return true;
 }
 function ensureAgenda(seedBookings){
-  const migrata=[migraVolantino(),migraOreLibere()].some(Boolean);
+  const migrata=[migraVolantino(),migraOreLibere(),migraOrari()].some(Boolean);
   const names=DB.clienti.filter(c=>c.tipo!=="mass").map(c=>({cid:c.id,nome:c.n})).concat(ALTRI_NOMI.map(n=>({cid:null,nome:n})));
   const massNames=DB.clienti.filter(c=>c.tipo==="mass"||c.tipo==="combo").map(c=>({cid:c.id,nome:c.n}));
   let added=0;const giorniPieni=new Set(Object.values(DB.agenda).map(s=>s.d)),ora=nowHM();
   for(let i=-21;i<=13;i++){
     const dt=addD(TODAY,i),d=iso(dt);
-    (TPL[dt.getDay()]||[]).forEach(t=>{
+    tplGiorno(dt.getDay()).forEach(t=>{
       if(giorniPieni.has(d)&&(d<T0||(d===T0&&t[0]<=ora)))return;   /* lo storico già scritto non si tocca */
       const id=d+"_"+t[0];if(DB.agenda[id]||(DB.agendaDel&&DB.agendaDel[id]))return;if(t[2]&&!DB.corsi.some(x=>x.id===t[2]))return;
       const c=t[2]?corso(t[2]):null;
@@ -2416,6 +2430,18 @@ function registraEsterno(sid,i){const s=DB.agenda[sid],b=s&&s.pren[i];if(!b||!b.
   if(no)no.value=(b.prova?"Prova del "+fmtD(s.d)+" alle "+s.h+".":"Seduta singola del "+fmtD(s.d)+" alle "+s.h+".")+(b.nota?" "+b.nota:"")}
 function toggleChiuso(id){DB.agenda[id].chiuso=!DB.agenda[id].chiuso;save();render()}
 function eliminaSlot(id){delete DB.agenda[id];(DB.agendaDel=DB.agendaDel||{})[id]=1;S.aopen=null;save();render();toast("Orario eliminato")}
+function impostazioniOrari(){const o=orariApertura(),ore=[];for(let h=5;h<=23;h++)ore.push(pad(h)+":00");
+  const sel=(id,v)=>'<select class="fi" id="'+id+'">'+ore.map(x=>'<option'+(x===v?' selected':'')+'>'+x+'</option>').join("")+'</select>';
+  openModal('<h3>Orari di apertura</h3><p class="muted" style="margin-bottom:14px">Scegli per ogni giorno la prima ora e l\'ultimo appuntamento. Il calendario (e la pagina Prenota del sito) si aggiorna da solo: gli orari liberi fuori apertura spariscono, quelli nuovi compaiono. Gli orari con prenotazioni e i corsi non vengono mai toccati.</p>'+
+   GIORNI_SETT.map(([g,n])=>{const x=o[g];return '<div class="frow" style="align-items:flex-end;margin-bottom:6px"><div class="field" style="flex:1.2"><label class="chk'+(x?' on':'')+'" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="oA'+g+'"'+(x?' checked':'')+'> <b>'+n+'</b></label></div>'+
+     '<div class="field"><label>Dalle</label>'+sel("oDa"+g,x?x[0]:"08:00")+'</div><div class="field"><label>Ultimo appuntamento</label>'+sel("oA2"+g,x?x[1]:"20:00")+'</div></div>'}).join("")+
+   '<p class="hint" id="oErr" style="color:#F08A84"></p>'+
+   '<div class="inline" style="justify-content:flex-end"><button class="btn primary" onclick="salvaOrari()">Salva orari</button></div>')}
+function salvaOrari(){const o={};
+  for(const [g,n] of GIORNI_SETT){if(!el("oA"+g).checked){o[g]=null;continue}
+    const a=el("oDa"+g).value,b=el("oA2"+g).value;if(a>b){el("oErr").textContent=n+": la prima ora è dopo l'ultimo appuntamento.";return}o[g]=[a,b]}
+  DB.settings.orari=o;DB.settings.orariV=1;const tolti=applicaOrari();ensureAgenda(false);save();closeModal();render();
+  toast("Orari di apertura salvati"+(tolti?" · "+tolti+" orari liberi fuori apertura tolti":""))}
 function impostazioniCapienza(){const st=DB.settings;
   openModal('<h3>Capienza massima</h3><p class="muted" style="margin-bottom:14px">Il tetto oltre cui non si può andare con il tasto +. La regola dello studio per i corsi è 10.</p>'+
    '<div class="frow"><div class="field"><label>Corsi di gruppo</label><input class="fi" type="number" min="1" max="40" id="mxC" value="'+st.maxCorso+'"></div>'+
@@ -2804,19 +2830,17 @@ function giorniHTML(sc,oggi){
      '<span class="inline" style="flex-wrap:nowrap">'+miniHTML(e.n)+'<span>'+esc(e.n)+'</span></span><span class="dim num" style="flex:none">'+e.s+'×'+esc(e.r)+(e.kg?' · '+fmtN(e.kg)+' kg':'')+'</span></button>').join("")+'</div>':'<p class="muted" style="font-size:14px">Nessun allenamento in programma.</p>')+'</div>').join("")+'</div>';
 }
 function vScheda(){
-  const mia=DB.schede[S.cid],pa=!mia&&prontaAttiva(S.cid);
-  if(!mia&&!pa&&!S.prVisto){S.tab=1;S.prVisto=1}
-  const tabs=tabsHTML(["La mia scheda","Schede pronte"],S.tab,"S.tab");
-  if(S.tab===1)return head("Schede pronte","Schede complete per tutta la settimana, in base al tuo obiettivo")+tabs+prontePanel();
-  if(!mia&&!pa)return head("La tua scheda","Non hai ancora una scheda")+tabs+fileSchedaCliente()+
-   '<div class="card"><p class="muted" style="margin-bottom:12px">Kone non ti ha ancora preparato una scheda personale. Intanto puoi seguire una delle schede pronte: scegli il tuo obiettivo e la trovi ogni giorno in Oggi.</p>'+
-   '<button class="btn primary" onclick="S.tab=1;render()">Scegli una scheda pronta</button></div>';
-  return head("La tua scheda",esc(DB.scheda.nome))+tabs+
-   (pa?'<div class="alert info" style="margin-bottom:14px"><div><b>Stai seguendo una scheda pronta</b><p>Quando Kone ti prepara la tua scheda personale, la trovi qui al suo posto.</p></div><button class="btn sm" onclick="S.prSel=\''+pa.pronta+'\';S.tab=1;render()">Cambia</button></div>':'')+
+  /* il cliente vede SOLO la scheda che gli assegna Kone: niente schede pronte da scegliere da solo */
+  const mia=DB.schede[S.cid];
+  if(!mia)return head("La tua scheda","Non hai ancora una scheda")+
+   '<div class="card"><p class="muted" style="margin-bottom:12px">Kone non ti ha ancora assegnato una scheda. Te la prepara lui su misura: appena è pronta la trovi qui e ogni giorno in Oggi.</p>'+
+   '<button class="btn primary" onclick="go(\'chat\')">'+ic("chat",14)+' Scrivi a Kone</button></div>';
+  return head("La tua scheda",esc(DB.scheda.nome))+
    fileSchedaCliente()+'<p class="hint" style="margin:-8px 0 14px">Tocca un esercizio per vedere foto, video e come si esegue.</p>'+giorniHTML(DB.scheda,1);
 }
 let _prC=null;
 function prontaAttiva(cid){
+  return null; /* schede pronte disattivate per i clienti: vale solo la scheda assegnata da Kone */
   if(S.role!=="client"||cid!==S.cid)return null;
   const id=LS.get("pronta_"+cid,""),p=id&&prontaById(id);if(!p)return null;
   if(!_prC||_prC.id!==id||_prC.cid!==cid)_prC={id,cid,sc:prontaScheda(p)};
@@ -2952,7 +2976,7 @@ function vAgenda(){
   const chips=["tipo","corso","stato"].filter(k=>f[k]!=="tutti").map(k=>'<button class="chk on" onclick="setCalF(\''+k+'\',\'tutti\',1)">'+esc(k==="corso"?(corso(f.corso)||{n:f.corso}).n:lab[f[k]])+ic("x",12)+'</button>').join("");
   const list=calSlots(d),pren=list.reduce((a,s)=>a+s.pren.length,0),cap=list.reduce((a,s)=>a+(s.chiuso?0:s.cap),0);
   return head("Calendario",tratt_?"Trattamenti · tocca un orario per spostarlo, duplicarlo o gestire i prenotati":"One to one e corsi · tocca un orario per spostarlo, duplicarlo o gestire i prenotati",
-    '<button class="btn" onclick="impostazioniCapienza()">Capienza massima</button><button class="btn primary" onclick="nuovoSlot(\''+d+'\')">'+ic("plus",14)+' Nuovo orario</button>')+
+    '<button class="btn" onclick="impostazioniOrari()">'+ic("cal",14)+' Orari di apertura</button><button class="btn" onclick="impostazioniCapienza()">Capienza massima</button><button class="btn primary" onclick="nuovoSlot(\''+d+'\')">'+ic("plus",14)+' Nuovo orario</button>')+
   '<div class="cal-bar"><div class="cal-month"><b>'+mese+'</b></div>'+
    '<div class="cal-nav"><button class="icon-btn" onclick="calNav(-1)" aria-label="Settimana precedente">'+ic("chevL",17)+'</button><button class="btn sm" onclick="calNav(0)">Oggi</button><button class="icon-btn" onclick="calNav(1)" aria-label="Settimana successiva">'+ic("chevR",17)+'</button></div>'+
    '<div class="seg sm cal-vw" role="tablist"><button class="'+(S.cv!=="sett"?"on":"")+'" onclick="S.cv=\'giorno\';render()">Giorno</button><button class="'+(S.cv==="sett"?"on":"")+'" onclick="S.cv=\'sett\';S.aopen=null;render()">Settimana</button></div>'+
